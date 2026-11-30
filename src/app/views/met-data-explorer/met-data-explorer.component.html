@@ -98,7 +98,7 @@
     <!--------------------------------------------------------------------------------------->
     <!--                             GOES MONITORING - PANEL                               -->
     <!--------------------------------------------------------------------------------------->
-    <app-dropdown iconClass="fa-solid fa-earth-americas" title="Monitoreo GOES">
+    <app-dropdown iconClass="fa-solid fa-earth-americas" title="Monitoreo GOES" [expanded]="true">
       <mat-form-field class="select scaled" appearance="outline">
         <mat-label>Producto:</mat-label>
         <mat-select [(ngModel)]="selectedGoesProduct" (selectionChange)="updateGoesBand()">

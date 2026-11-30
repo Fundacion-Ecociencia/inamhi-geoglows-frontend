@@ -1,6 +1,6 @@
 // TS MODULES AND LIBRARIES
 import { CommonModule } from '@angular/common';
-import { Component, ViewChild } from '@angular/core';
+import { Component, OnDestroy, ViewChild } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule, MatLabel } from '@angular/material/form-field';
 import { MatSelect, MatOption } from '@angular/material/select';
@@ -120,7 +120,7 @@ function cantonLabelSvg(name: string, w: number, h: number): string {
   templateUrl: './met-data-explorer.component.html',
   styleUrl: './met-data-explorer.component.css'
 })
-export class MetDataExplorerComponent {
+export class MetDataExplorerComponent implements OnDestroy {
 
   // Components variables
   @ViewChild('template') template!: AppTemplateComponent;
@@ -173,6 +173,10 @@ export class MetDataExplorerComponent {
   public activeGoesBand:string = "";
   public activeGoesOverlay:string = "";
   public isAutoUpdateGoes: boolean = false;
+  // Cada llamada a updateGoesLayer toma un número; solo la última puede dibujar en el mapa.
+  private goesRequestId: number = 0;
+  // Se pone en true al salir de la vista, para que una petición pendiente no dibuje en un mapa ya removido.
+  private isDestroyed: boolean = false;
   public autoUpdateGoesFun: any;
 
   /** Meteo Warnings */
@@ -327,6 +331,39 @@ export class MetDataExplorerComponent {
     this.initializeWildfireLayers();
     this.updateSelectedForecastModel();
     this.updateSelectedForecastVariable();
+    this.loadDefaultGoesView();
+  }
+
+  /**
+   * Vista inicial de la app: GOES Cloud and Moisture Imagery, banda 13 (10.3 µm),
+   * sin capa sobrepuesta y con la animación en marcha. Si GeoServer no devuelve
+   * fechas, o si el usuario cargó otra capa mientras se esperaba, no se anima nada.
+   */
+  private async loadDefaultGoesView(): Promise<void> {
+    const band13 = this.goesData.find(item => item.Code === 'goes_abi_l2_cmipf_13');
+    if (!band13) return;
+    this.selectedGoesProduct = band13.Product;
+    this.updateGoesBand();
+    this.selectedGoesBand = band13.Band;
+    this.selectedGoesOverlay = 'None';
+    const applied = await this.updateGoesLayer();
+    if (applied && this.timeControl && !this.isPlay) {
+      this.timeControl.play();
+      this.isPlay = true;
+    }
+  }
+
+  /**
+   * Al salir de la vista se detienen la animación, las actualizaciones automáticas
+   * y el mapa. Sin esto, el intervalo de la animación y el de GOES seguían
+   * corriendo sobre un mapa que ya no se ve.
+   */
+  ngOnDestroy(): void {
+    this.isDestroyed = true;
+    this.autoUpdateGoesFun && clearInterval(this.autoUpdateGoesFun);
+    this.sngrEventControler && clearInterval(this.sngrEventControler);
+    this.timeControl?.destroy();
+    this.map?.remove();
   }
 
 
@@ -868,7 +905,12 @@ export class MetDataExplorerComponent {
     this.selectedGoesBand = this.goesBands[0];
   }
 
-  public async updateGoesLayer(){
+  /**
+   * Devuelve true si la capa se dibujó; false si otra petición o capa la reemplazó,
+   * si no hubo fechas o si se salió de la vista mientras se esperaba a GeoServer.
+   */
+  public async updateGoesLayer(): Promise<boolean> {
+    const requestId = ++this.goesRequestId;
     const isPlayBkp = this.isPlay;
     this.isPlay = false;
     const workspace = "goes";
@@ -880,8 +922,21 @@ export class MetDataExplorerComponent {
     console.log(store);
     const url = `${env.urlGeoserver}/${workspace}/wms`;
     const url2 = `${env.urlGeoserver}/postgis/wms`;
+    const timeControlBefore = this.timeControl;
     const layers = await this.geoserver
                              .getAvailableDatesFromImageMosaic(url, store);
+    // Se salió de la vista mientras se esperaba a GeoServer.
+    if (this.isDestroyed) return false;
+    // Una petición GOES más nueva (otra banda, actualización automática) manda sobre esta.
+    if (requestId !== this.goesRequestId) return false;
+    // Mientras se esperaba se cargó otra capa (precipitación, WRF, alertas): esa manda.
+    if (this.timeControl !== timeControlBefore) return false;
+    // Sin fechas (GeoServer caído o capa vacía) no se crea una animación vacía.
+    if (layers.length === 0) {
+      console.warn(`GOES: sin fechas disponibles para ${store}`);
+      this.isPlay = isPlayBkp;
+      return false;
+    }
     const dates = this.utilsApp.parseGOESDatetime(layers);
     const wmsLayers = layers.map((layer) =>
       this.geoserver.getWMSFromImageMosaic(url, `${workspace}:${store}`, layer)
@@ -943,6 +998,7 @@ export class MetDataExplorerComponent {
       return finaldate
     })
     this.activeTypeDownload = "raster";
+    return true;
   }
 
   /**
