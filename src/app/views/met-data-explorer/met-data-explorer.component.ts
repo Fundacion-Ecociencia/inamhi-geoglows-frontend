@@ -327,6 +327,26 @@ export class MetDataExplorerComponent {
     this.initializeWildfireLayers();
     this.updateSelectedForecastModel();
     this.updateSelectedForecastVariable();
+    this.loadDefaultGoesView();
+  }
+
+  /**
+   * Vista inicial de la app: GOES Cloud and Moisture Imagery, banda 13 (10.3 µm),
+   * sin capa sobrepuesta y con la animación en marcha. Si GeoServer no devuelve
+   * fechas, o si el usuario cargó otra capa mientras se esperaba, no se anima nada.
+   */
+  private async loadDefaultGoesView(): Promise<void> {
+    const band13 = this.goesData.find(item => item.Code === 'goes_abi_l2_cmipf_13');
+    if (!band13) return;
+    this.selectedGoesProduct = band13.Product;
+    this.updateGoesBand();
+    this.selectedGoesBand = band13.Band;
+    this.selectedGoesOverlay = 'None';
+    await this.updateGoesLayer();
+    if (this.timeControl && !this.timeControl.destroyed && this.activeLayerDownload === band13.Code && !this.isPlay) {
+      this.timeControl.play();
+      this.isPlay = true;
+    }
   }
 
 
@@ -880,8 +900,17 @@ export class MetDataExplorerComponent {
     console.log(store);
     const url = `${env.urlGeoserver}/${workspace}/wms`;
     const url2 = `${env.urlGeoserver}/postgis/wms`;
+    const timeControlBefore = this.timeControl;
     const layers = await this.geoserver
                              .getAvailableDatesFromImageMosaic(url, store);
+    // Si mientras se esperaba a GeoServer se cargó otra capa, esa manda: no se reemplaza.
+    if (this.timeControl !== timeControlBefore) return;
+    // Sin fechas (GeoServer caído o capa vacía) no se crea una animación vacía.
+    if (layers.length === 0) {
+      console.warn(`GOES: sin fechas disponibles para ${store}`);
+      this.isPlay = isPlayBkp;
+      return;
+    }
     const dates = this.utilsApp.parseGOESDatetime(layers);
     const wmsLayers = layers.map((layer) =>
       this.geoserver.getWMSFromImageMosaic(url, `${workspace}:${store}`, layer)
