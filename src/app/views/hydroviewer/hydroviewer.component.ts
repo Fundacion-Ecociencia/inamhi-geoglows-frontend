@@ -484,15 +484,14 @@ export class HydroviewerComponent {
         this.utilsApp.getDateRangeGeoglows(initial);
     }
 
-    // Aviso solo si la fecha inicial es anterior a hoy (fecha local)
+    // Aviso solo si la fecha inicial es anterior a hoy (fecha local). Mismo
+    // texto aunque la fecha del pronóstico sea la de hoy: sin las alertas de
+    // hoy no se sabe si su carga terminó completa.
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     if (initial < today) {
-      const date = this.formatNoticeDate(initial);
-      this.forecastNotice =
-        (forecast && forecast.getTime() === today.getTime())
-          ? `Alertas del ${date}; las de hoy aún no están disponibles.`
-          : `Pronóstico del ${date}; el de hoy aún no está disponible.`;
+      this.forecastNotice = `Pronóstico del ${this.formatNoticeDate(initial)}` +
+                            `; el de hoy aún no está disponible.`;
       this.forecastNoticeDate =
         this.utilsApp.getDateRangeGeoglows(initial)[0];
     }
