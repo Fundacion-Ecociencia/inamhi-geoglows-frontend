@@ -180,6 +180,8 @@ export class HydroviewerComponent {
   public forecastNoticeDate: string = "";
   // Se cumple cuando la fecha inicial ya está resuelta (initializeLatestDates).
   private latestDatesReady: Promise<void> = Promise.resolve();
+  // Fecha del navegador aplicada al iniciar, antes de conocer la última fecha
+  private browserFloodDate: string = "";
   // Mensajes cuando la API no devuelve los gráficos o el CSV del río.
   public plotMessage: string = "";
   public downloadMessage: string = "";
@@ -442,6 +444,7 @@ export class HydroviewerComponent {
    * un río (clic en el mapa) y su CSV también esperan a latestDatesReady.
    */
   public initializeLatestDates(): void {
+    this.browserFloodDate = this.rangeDateFloodGeoglows[0];
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     this.latestDatesReady = fetch(`${env.urlAPI}/hydroviewer/get-latest-dates`,
@@ -480,11 +483,22 @@ export class HydroviewerComponent {
     }
     this.maxDateFloodGeoglows =
       (forecast && forecast > initial) ? forecast : initial;
-    if (this.isInitialFloodWarningsPending()) {
-      this.dateControlFloodGeoglows.setValue(initial);
-      this.dateControlPanelFloodGeoglows.setValue(initial);
+
+    // La fecha se aplica aunque, mientras se esperaba, el usuario haya
+    // cargado la capa de sequía o removido la de alertas: la usan los
+    // gráficos del río, su CSV y el aviso. No se aplica si el usuario ya
+    // dibujó alertas (Actualizar) o aplicó otra fecha: eso manda. Una fecha
+    // elegida a mano en el selector (control "dirty") tampoco se pisa.
+    const userFloodLayer = this.isActiveFloodGeoglowslayer &&
+                           !!this.map.getLayer(this.mapControl.layerActive);
+    if (!userFloodLayer &&
+        this.rangeDateFloodGeoglows[0] === this.browserFloodDate) {
       this.rangeDateFloodGeoglows =
         this.utilsApp.getDateRangeGeoglows(initial);
+      if (!this.dateControlFloodGeoglows.dirty) {
+        this.dateControlFloodGeoglows.setValue(initial);
+        this.dateControlPanelFloodGeoglows.setValue(initial);
+      }
     }
 
     // Aviso solo si la fecha inicial es anterior a hoy (fecha local). Mismo
@@ -501,9 +515,10 @@ export class HydroviewerComponent {
   };
 
   /**
-   * Agrega la capa inicial de alertas por inundación con la fecha del
-   * selector. No hace nada si, mientras se esperaba la última fecha, el
-   * usuario ya cargó otra capa principal o la removió.
+   * Agrega la capa inicial de alertas por inundación con la fecha aplicada.
+   * Es aparte de la fecha (applyLatestDates): no hace nada si, mientras se
+   * esperaba la última fecha, el usuario ya cargó otra capa principal o la
+   * removió, pero la fecha del río sí se actualiza en esos casos.
    */
   private addInitialFloodWarnings(): void {
     if (!this.isInitialFloodWarningsPending()) {
