@@ -358,7 +358,14 @@
 
 
   <div mapContainer>
-    <div id="map"></div>
+    <div class="map-wrapper">
+      <div id="map"></div>
+      @if(showForecastNotice){
+        <div class="forecast-notice" role="status">
+          <i class="fa-solid fa-circle-info"></i>&nbsp; {{ forecastNotice }}
+        </div>
+      }
+    </div>
 
     <div class="reprod-container d-flex align-items-center justify-content-between px-3">
       <div class="reprod-title">
@@ -474,6 +481,8 @@
               <i class="fa-solid fa-download"></i>
               &nbsp; Descargar Simulación Histórica
             </button>
+        }@else if(plotMessage){
+          <div class="plot-message">{{ plotMessage }}</div>
         }@else {
           <app-loading></app-loading>
         }
@@ -508,11 +517,18 @@
               </plotly-plot>
             </div>
           </div>
+        }@else if(plotMessage){
+          <div class="plot-message">{{ plotMessage }}</div>
         }@else {
           <app-loading></app-loading>
         }
       </div>
       <div class="tab-pane fade" id="forecast" role="tabpanel" aria-labelledby="forecast-tab">
+        @if(showForecastNotice){
+          <div class="forecast-notice-modal" role="status">
+            <i class="fa-solid fa-circle-info"></i>&nbsp; {{ forecastNotice }}
+          </div>
+        }
         @if(isReadyDataPlot){
           <!--
           <div style="width: 125% !important; height: 70px !important;">
@@ -536,6 +552,8 @@
               [useResizeHandler]="true" [style]="{position: 'relative', height: '400px', width:'100%'}">
             </plotly-plot>
           </div>
+        }@else if(plotMessage){
+          <div class="plot-message">{{ plotMessage }}</div>
         }@else {
           <app-loading></app-loading>
         }
@@ -545,6 +563,9 @@
           <i class="fa-solid fa-download"></i>
           &nbsp; Descargar Pronóstico
         </button>
+        @if(downloadMessage){
+          <span class="download-message">{{ downloadMessage }}</span>
+        }
       </div>
     </div>
   </div>

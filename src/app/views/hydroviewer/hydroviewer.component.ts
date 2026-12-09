@@ -174,6 +174,13 @@ export class HydroviewerComponent {
     "wd01", "wd02", "wd03", "wd04", "wd05", "wd06", "wd07",
     "wd08", "wd09", "wd10", "wd11", "wd12", "wd13", "wd14"
   ];
+  // Aviso cuando la última fecha cargada no es la de hoy ("" = sin aviso) y
+  // fecha (AAAA-MM-DD) a la que se refiere: se muestra solo con esa fecha.
+  public forecastNotice: string = "";
+  public forecastNoticeDate: string = "";
+  // Mensajes cuando la API no devuelve los gráficos o el CSV del río.
+  public plotMessage: string = "";
+  public downloadMessage: string = "";
 
 
   /** Droughts */
@@ -274,6 +281,7 @@ export class HydroviewerComponent {
     this.initializedMeteoWarningControl();
     this.initializeMap();
     this.resizeMap();
+    this.initializeLatestDates();
   };
 
 
@@ -419,6 +427,156 @@ export class HydroviewerComponent {
 
 
   /**
+   * Pide a la API la última fecha con pronóstico y con alertas cargadas y la
+   * usa como fecha inicial y máxima del selector de alertas por inundación.
+   *
+   * El pronóstico de GEOGLOWS se carga cada día hacia las 06:15 (hora de
+   * Ecuador) y algunos días se publica tarde. Con la fecha del navegador, entre
+   * la medianoche y la carga (y el día entero cuando se atrasa) el mapa de
+   * alertas salía vacío y los gráficos del río fallaban. Si la consulta falla,
+   * tarda más de 8 s o no trae fechas, se queda la fecha del navegador, como
+   * antes, sin aviso. La capa de alertas se agrega al terminar la consulta,
+   * para no pintar primero la fecha de hoy y después la buena.
+   */
+  public initializeLatestDates(): void {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    fetch(`${env.urlAPI}/hydroviewer/get-latest-dates`,
+      { signal: controller.signal })
+      .then(response => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return response.json();
+      })
+      .then(response => this.applyLatestDates(response))
+      .catch(error => console.warn('get-latest-dates:', error))
+      .finally(() => {
+        clearTimeout(timeout);
+        this.addInitialFloodWarnings();
+      });
+  };
+
+  /**
+   * Aplica la respuesta de get-latest-dates al selector de alertas.
+   *
+   * La fecha inicial es la de las alertas (warnings_ecuador) y no la del
+   * pronóstico: la capa del mapa lee la tabla de alertas, que se calcula
+   * después de cargar el pronóstico (alrededor de una hora más tarde). Con la
+   * fecha del pronóstico el mapa quedaría vacío en ese intervalo; con la de
+   * las alertas, el mapa y los gráficos de un río son del mismo pronóstico.
+   * La fecha máxima es la más reciente de las dos, para poder pedir el
+   * pronóstico de hoy aunque sus alertas aún no estén.
+   */
+  private applyLatestDates(response: any): void {
+    const forecast = this.parseApiDate(response?.forecast);
+    const warnings = this.parseApiDate(response?.warnings_ecuador);
+    const initial = warnings ?? forecast;
+    if (!initial) {
+      return;
+    }
+    this.maxDateFloodGeoglows =
+      (forecast && forecast > initial) ? forecast : initial;
+    if (this.isInitialFloodWarningsPending()) {
+      this.dateControlFloodGeoglows.setValue(initial);
+      this.dateControlPanelFloodGeoglows.setValue(initial);
+      this.rangeDateFloodGeoglows =
+        this.utilsApp.getDateRangeGeoglows(initial);
+    }
+
+    // Aviso solo si la fecha inicial es anterior a hoy (fecha local)
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (initial < today) {
+      const date = this.formatNoticeDate(initial);
+      this.forecastNotice =
+        (forecast && forecast.getTime() === today.getTime())
+          ? `Alertas del ${date}; las de hoy aún no están disponibles.`
+          : `Pronóstico del ${date}; el de hoy aún no está disponible.`;
+      this.forecastNoticeDate =
+        this.utilsApp.getDateRangeGeoglows(initial)[0];
+    }
+  };
+
+  /**
+   * Agrega la capa inicial de alertas por inundación con la fecha del
+   * selector. No hace nada si, mientras se esperaba la última fecha, el
+   * usuario ya cargó otra capa principal o la removió.
+   */
+  private addInitialFloodWarnings(): void {
+    if (!this.isInitialFloodWarningsPending()) {
+      return;
+    }
+    this.mapControl.addFloodWarningsPoint(
+      this.map,
+      this.rangeDateFloodGeoglows[0]
+    );
+    this.mapControl.updateFloodWarningsPoint(
+      this.map,
+      this.wdKeys[this.activeDateIndex],
+      this.isActiveFlood002,
+      this.isActiveFlood005,
+      this.isActiveFlood010,
+      this.isActiveFlood025,
+      this.isActiveFlood050,
+      this.isActiveFlood100
+    );
+
+    // Update Legend
+    this.updateLegendFloodWarnings(
+      this.rangeDateFloodGeoglows[0],
+      this.rangeDateFloodGeoglows[this.activeDateIndex]
+    );
+  };
+
+  private isInitialFloodWarningsPending(): boolean {
+    return this.isActiveFloodGeoglowslayer &&
+           !this.map.getLayer(this.mapControl.layerActive);
+  };
+
+  /** El aviso se muestra mientras el selector esté en la fecha del aviso. */
+  public get showForecastNotice(): boolean {
+    return this.forecastNotice !== "" &&
+           this.rangeDateFloodGeoglows[0] === this.forecastNoticeDate;
+  };
+
+  /**
+   * Convierte "AAAA-MM-DD" en la medianoche local de ese día. Con
+   * new Date("AAAA-MM-DD") sería la medianoche UTC, que en Ecuador cae en el
+   * día anterior. Devuelve null si el valor no es una fecha válida.
+   */
+  private parseApiDate(value: unknown): Date | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    const date = match ? new Date(+match[1], +match[2] - 1, +match[3]) : null;
+    if (!match || !date || date.getDate() !== +match[3] ||
+        date.getMonth() !== +match[2] - 1) {
+      console.warn('get-latest-dates: fecha no válida', value);
+      return null;
+    }
+    return date;
+  };
+
+  /** Fecha del aviso, por ejemplo "8 dic 2026". */
+  private formatNoticeDate(date: Date): string {
+    const months = ["ene", "feb", "mar", "abr", "may", "jun",
+                    "jul", "ago", "sep", "oct", "nov", "dic"];
+    return `${date.getDate()} ${months[date.getMonth()]} ` +
+           `${date.getFullYear()}`;
+  };
+
+  /** La API responde 404 cuando la fecha pedida no tiene pronóstico. */
+  private getForecastErrorMessage(status: number): string {
+    return status === 404
+      ? "No hay pronóstico para esta fecha."
+      : "No se pudieron cargar los datos.";
+  };
+
+
+
+  /**
    * Initializes MapLibre with base OSM and required layers. Sets up click and
    * cursor interaction.
    */
@@ -519,31 +677,14 @@ export class HydroviewerComponent {
     );
     this.mapControl.addLocations(this.map);
 
-    // Add Flood Warning Layer obtained from Geoglows
-    this.mapControl.addFloodWarningsPoint(
-      this.map,
-      this.rangeDateFloodGeoglows[0]
-    );
-    this.mapControl.updateFloodWarningsPoint(
-      this.map,
-      this.wdKeys[this.activeDateIndex],
-      this.isActiveFlood002,
-      this.isActiveFlood005,
-      this.isActiveFlood010,
-      this.isActiveFlood025,
-      this.isActiveFlood050,
-      this.isActiveFlood100
-    );
-
-    // Update Legend
-    this.updateLegendFloodWarnings(
-      this.rangeDateFloodGeoglows[0],
-      this.rangeDateFloodGeoglows[this.activeDateIndex]
-    );
+    // La capa de alertas por inundación se agrega en addInitialFloodWarnings(),
+    // cuando ya se conoce la última fecha cargada (initializeLatestDates).
 
     // Feature click: show modal and plots for selected feature
     this.map.on('click', "drainage_ecuador", (e: any) => {
       this.isReadyDataPlot = false;
+      this.plotMessage = "";
+      this.downloadMessage = "";
       if (e.features && e.features.length > 0) {
         const prop = e.features[0].properties;
         this.comid = prop.comid;
@@ -568,8 +709,17 @@ export class HydroviewerComponent {
             `&width=${elementWidth}`;
           console.log(urltemp);
 
+          // Con un error (404 si la fecha no tiene pronóstico) se deja de
+          // mostrar el cargador y se muestra un mensaje corto en su lugar.
+          let message = "No se pudieron cargar los datos.";
           fetch(urltemp)
-            .then(response => response.text())
+            .then(response => {
+              if (!response.ok) {
+                message = this.getForecastErrorMessage(response.status);
+                throw new Error(`HTTP ${response.status}`);
+              }
+              return response.text();
+            })
             .then(text => {
               const fixedText = text.replace(/NaN/g, 'null');
               return JSON.parse(fixedText);
@@ -588,7 +738,8 @@ export class HydroviewerComponent {
                 `?comid=${this.comid}` +
                 `&date=${this.rangeDateFloodGeoglows[0]}`
               )
-              .then((response) => response.text())
+              .then((response) => response.ok ? response.text() : "")
+              .catch(() => "")
               .then((response) => {
                 this.renderer.setProperty(
                   this.table.nativeElement,
@@ -596,6 +747,16 @@ export class HydroviewerComponent {
                   response
                 );
               });
+            })
+            .catch((error) => {
+              console.error(urltemp, error);
+              this.plotMessage = message;
+              // Sin la tabla del río anterior debajo del mensaje
+              this.renderer.setProperty(
+                this.table.nativeElement,
+                'innerHTML',
+                ''
+              );
             });
         }, 300);
       }
@@ -1121,10 +1282,14 @@ export class HydroviewerComponent {
 
 
   public async donwloadForecast(){
+    this.downloadMessage = "";
+    // Fecha local, como la de los gráficos (getDateRangeGeoglows): el selector
+    // guarda la medianoche local del día y con getUTC* un navegador al este
+    // de Greenwich pediría el día anterior.
     const d = new Date(String(this.dateControlFloodGeoglows.value));
-    const yyyy = d.getUTCFullYear();
-    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
     const dateStr = `${yyyy}-${mm}-${dd}`;
 
 
@@ -1141,7 +1306,9 @@ export class HydroviewerComponent {
     });
 
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      // 404: la fecha no tiene pronóstico. Mensaje junto al botón.
+      this.downloadMessage = this.getForecastErrorMessage(res.status);
+      return;
     }
 
     // Descargar como blob (archivo)
