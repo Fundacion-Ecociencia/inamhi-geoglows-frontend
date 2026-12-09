@@ -178,6 +178,8 @@ export class HydroviewerComponent {
   // fecha (AAAA-MM-DD) a la que se refiere: se muestra solo con esa fecha.
   public forecastNotice: string = "";
   public forecastNoticeDate: string = "";
+  // Se cumple cuando la fecha inicial ya está resuelta (initializeLatestDates).
+  private latestDatesReady: Promise<void> = Promise.resolve();
   // Mensajes cuando la API no devuelve los gráficos o el CSV del río.
   public plotMessage: string = "";
   public downloadMessage: string = "";
@@ -436,12 +438,13 @@ export class HydroviewerComponent {
    * alertas salía vacío y los gráficos del río fallaban. Si la consulta falla,
    * tarda más de 8 s o no trae fechas, se queda la fecha del navegador, como
    * antes, sin aviso. La capa de alertas se agrega al terminar la consulta,
-   * para no pintar primero la fecha de hoy y después la buena.
+   * para no pintar primero la fecha de hoy y después la buena. Los datos de
+   * un río (clic en el mapa) y su CSV también esperan a latestDatesReady.
    */
   public initializeLatestDates(): void {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
-    fetch(`${env.urlAPI}/hydroviewer/get-latest-dates`,
+    this.latestDatesReady = fetch(`${env.urlAPI}/hydroviewer/get-latest-dates`,
       { signal: controller.signal })
       .then(response => {
         if (!response.ok) {
@@ -699,8 +702,11 @@ export class HydroviewerComponent {
         // Open modal with data panel
         this.template.showDataModal();
 
-        // Fetch plot and table data asynchronously
-        setTimeout(() => {
+        // Fetch plot and table data asynchronously. Si el clic llega antes
+        // de resolver la fecha inicial (máx. 8 s), se espera: si no, los
+        // gráficos se pedirían con la fecha de hoy y el selector, el aviso y
+        // el CSV pasarían después a otra fecha.
+        const fetchPlots = () => setTimeout(() => {
           const elementWidth = this.panelPlot.nativeElement.offsetWidth;
           const urltemp = `${env.urlAPI}/hydroviewer/get-plots` +
             `?comid=${this.comid}` +
@@ -758,6 +764,7 @@ export class HydroviewerComponent {
               );
             });
         }, 300);
+        this.latestDatesReady.then(fetchPlots, fetchPlots);
       }
     });
   };
@@ -1282,6 +1289,8 @@ export class HydroviewerComponent {
 
   public async donwloadForecast(){
     this.downloadMessage = "";
+    // Con la fecha inicial ya resuelta (mismo motivo que en el clic del río)
+    await this.latestDatesReady.catch(() => undefined);
     // Fecha local, como la de los gráficos (getDateRangeGeoglows): el selector
     // guarda la medianoche local del día y con getUTC* un navegador al este
     // de Greenwich pediría el día anterior.
