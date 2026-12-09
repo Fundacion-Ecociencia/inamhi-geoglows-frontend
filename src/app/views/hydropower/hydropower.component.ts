@@ -178,6 +178,8 @@ export class HydropowerComponent {
   public isReadyDailyPlot:boolean = false;
   public dailyAveragePlot:any;
   public forecastPlot:any;
+  // Número de la última llamada a getHydrographPlot: solo esa dibuja
+  private hydrographRequestId:number = 0;
 
   /** Última fecha con pronóstico (get-latest-dates): se pide una sola vez */
   private latestForecastDate: Promise<Date | null> | undefined;
@@ -644,6 +646,12 @@ export class HydropowerComponent {
    * - Sets readiness flag once data is loaded.
    */
   public getHydrographPlot(): void {
+    // La central se toma una sola vez: si el usuario cambia el selector
+    // mientras se espera la fecha, el observado y el pronóstico siguen
+    // siendo de la misma central. Cada llamada lleva un número y solo la
+    // última puede dibujar, para que una respuesta vieja no pise la nueva.
+    const requestId = ++this.hydrographRequestId;
+    const hydropower = this.selectedHydropower;
     this.isReadyDataPlot = false;
     this.isReadyDailyPlot = false;
     this.forecastMessage = "";
@@ -654,7 +662,7 @@ export class HydropowerComponent {
       const elementWidth = this.panelPlot.nativeElement.offsetWidth;
       const elementHeight = this.panelPlot.nativeElement.offsetHeight - 100;
       const urltemp1 = `${env.urlAPI}/hydropowers/get-observed-data-plot` +
-            `?hydropower=${this.selectedHydropower}` +
+            `?hydropower=${hydropower}` +
             `&width=${elementWidth}`+
             `&height=${elementHeight}`;
       fetch(urltemp1)
@@ -664,6 +672,9 @@ export class HydropowerComponent {
           return JSON.parse(fixedText);
         })
         .then((response) => {
+          if (requestId !== this.hydrographRequestId) {
+            return;
+          }
           this.dailyAveragePlot = response.hs;
           // El hidrograma observado no depende del pronóstico: se muestra
           // aunque el pronóstico de la fecha no exista.
@@ -671,8 +682,11 @@ export class HydropowerComponent {
         })
 
       forecastDate.then((dateStr) => {
+        if (requestId !== this.hydrographRequestId) {
+          return;
+        }
         const urltemp2 = `${env.urlAPI}/hydropowers/get-forecast-plot` +
-              `?hydropower=${this.selectedHydropower}` +
+              `?hydropower=${hydropower}` +
               `&width=${elementWidth}`+
               `&height=${elementHeight}`+
               `&date=${dateStr}`;
@@ -692,12 +706,17 @@ export class HydropowerComponent {
             return JSON.parse(fixedText);
           })
           .then((response) => {
+            if (requestId !== this.hydrographRequestId) {
+              return;
+            }
             this.forecastPlot = response.fp;
             this.isReadyDataPlot = true;
           })
           .catch((error) => {
             console.error(urltemp2, error);
-            this.forecastMessage = message;
+            if (requestId === this.hydrographRequestId) {
+              this.forecastMessage = message;
+            }
           });
       });
     }, 300)
@@ -711,9 +730,11 @@ export class HydropowerComponent {
    */
   public async getHydrographCSV(): Promise<void> {
     this.downloadMessage = "";
+    // La central del momento del clic, antes de esperar la fecha
+    const hydropower = this.selectedHydropower;
     const dateStr = await this.getForecastDate();
     const urltemp2 = `${env.urlAPI}/hydropowers/get-forecast-csv` +
-          `?hydropower=${this.selectedHydropower}` +
+          `?hydropower=${hydropower}` +
           `&date=${dateStr}`;
     try {
       const res = await fetch(urltemp2, {
@@ -728,7 +749,7 @@ export class HydropowerComponent {
       a.href = URL.createObjectURL(blob);
       // Mismo nombre que da la API (su Content-Disposition no se puede leer
       // desde otro dominio)
-      a.download = `forecast_${this.selectedHydropower}.csv`;
+      a.download = `forecast_${hydropower}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
