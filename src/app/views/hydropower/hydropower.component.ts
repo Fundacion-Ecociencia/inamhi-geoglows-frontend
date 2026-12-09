@@ -747,6 +747,11 @@ export class HydropowerComponent {
    * entre la medianoche y la carga el gráfico fallaba. La última fecha cargada
    * se pide una sola vez a la API. Si la consulta falla, tarda más de 8 s o no
    * trae fecha, se usa la fecha del navegador, como antes, sin aviso.
+   *
+   * Misma regla que Hydroviewer: la fecha de las alertas (warnings_ecuador)
+   * y, si no hay, la del pronóstico. Las alertas se calculan solo después de
+   * comprobar que la carga del pronóstico terminó completa; la fecha del
+   * pronóstico puede ser la de hoy aunque la carga haya quedado a medias.
    */
   private async getForecastDate(): Promise<string> {
     if (!this.latestForecastDate) {
@@ -769,9 +774,10 @@ export class HydropowerComponent {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
-      const latest = this.parseApiDate(data?.forecast);
+      const latest = this.parseApiDate(data?.warnings_ecuador) ??
+                     this.parseApiDate(data?.forecast);
       if (latest) {
-        // Aviso solo si el último pronóstico es anterior a hoy (fecha local)
+        // Aviso solo si la fecha usada es anterior a hoy (fecha local)
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         if (latest < today) {
