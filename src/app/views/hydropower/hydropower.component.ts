@@ -175,8 +175,19 @@ export class HydropowerComponent {
 
   /** Plot states */
   public isReadyDataPlot:boolean = false;
+  public isReadyDailyPlot:boolean = false;
   public dailyAveragePlot:any;
   public forecastPlot:any;
+  // Número de la última llamada a getHydrographPlot: solo esa dibuja
+  private hydrographRequestId:number = 0;
+
+  /** Última fecha con pronóstico (get-latest-dates): se pide una sola vez */
+  private latestForecastDate: Promise<Date | null> | undefined;
+  // Aviso cuando el último pronóstico cargado no es el de hoy ("" = sin aviso)
+  public forecastNotice:string = "";
+  // Mensajes cuando la API no devuelve el gráfico o el CSV del pronóstico
+  public forecastMessage:string = "";
+  public downloadMessage:string = "";
 
 
   /***************************************************************************
@@ -635,18 +646,23 @@ export class HydropowerComponent {
    * - Sets readiness flag once data is loaded.
    */
   public getHydrographPlot(): void {
+    // La central se toma una sola vez: si el usuario cambia el selector
+    // mientras se espera la fecha, el observado y el pronóstico siguen
+    // siendo de la misma central. Cada llamada lleva un número y solo la
+    // última puede dibujar, para que una respuesta vieja no pise la nueva.
+    const requestId = ++this.hydrographRequestId;
+    const hydropower = this.selectedHydropower;
     this.isReadyDataPlot = false;
-    const date = new Date();
-    const yyyy = date.getFullYear();
-    const mm = String(date.getMonth() + 1).padStart(2, '0');
-    const dd = String(date.getDate()).padStart(2, '0');
-    const dateStr = `${yyyy}-${mm}-${dd}`
+    this.isReadyDailyPlot = false;
+    this.forecastMessage = "";
+    this.downloadMessage = "";
+    const forecastDate = this.getForecastDate();
 
     setTimeout(() => {
       const elementWidth = this.panelPlot.nativeElement.offsetWidth;
       const elementHeight = this.panelPlot.nativeElement.offsetHeight - 100;
       const urltemp1 = `${env.urlAPI}/hydropowers/get-observed-data-plot` +
-            `?hydropower=${this.selectedHydropower}` +
+            `?hydropower=${hydropower}` +
             `&width=${elementWidth}`+
             `&height=${elementHeight}`;
       fetch(urltemp1)
@@ -656,40 +672,181 @@ export class HydropowerComponent {
           return JSON.parse(fixedText);
         })
         .then((response) => {
+          if (requestId !== this.hydrographRequestId) {
+            return;
+          }
           this.dailyAveragePlot = response.hs;
+          // El hidrograma observado no depende del pronóstico: se muestra
+          // aunque el pronóstico de la fecha no exista.
+          this.isReadyDailyPlot = true;
         })
 
-      const urltemp2 = `${env.urlAPI}/hydropowers/get-forecast-plot` +
-            `?hydropower=${this.selectedHydropower}` +
-            `&width=${elementWidth}`+
-            `&height=${elementHeight}`+
-            `&date=${dateStr}`;
-      fetch(urltemp2)
-        .then(response => response.text())
-        .then(text => {
-          const fixedText = text.replace(/NaN/g, 'null');
-          return JSON.parse(fixedText);
-        })
-        .then((response) => {
-          this.forecastPlot = response.fp;
-          this.isReadyDataPlot = true;
-        })
+      forecastDate.then((dateStr) => {
+        if (requestId !== this.hydrographRequestId) {
+          return;
+        }
+        const urltemp2 = `${env.urlAPI}/hydropowers/get-forecast-plot` +
+              `?hydropower=${hydropower}` +
+              `&width=${elementWidth}`+
+              `&height=${elementHeight}`+
+              `&date=${dateStr}`;
+        // Con un error (404 si la fecha no tiene pronóstico) se deja de
+        // mostrar el cargador y se muestra un mensaje corto en su lugar.
+        let message = "No se pudieron cargar los datos.";
+        fetch(urltemp2)
+          .then(response => {
+            if (!response.ok) {
+              message = this.getForecastErrorMessage(response.status);
+              throw new Error(`HTTP ${response.status}`);
+            }
+            return response.text();
+          })
+          .then(text => {
+            const fixedText = text.replace(/NaN/g, 'null');
+            return JSON.parse(fixedText);
+          })
+          .then((response) => {
+            if (requestId !== this.hydrographRequestId) {
+              return;
+            }
+            this.forecastPlot = response.fp;
+            this.isReadyDataPlot = true;
+          })
+          .catch((error) => {
+            console.error(urltemp2, error);
+            if (requestId === this.hydrographRequestId) {
+              this.forecastMessage = message;
+            }
+          });
+      });
     }, 300)
   }
 
-  public getHydrographCSV(): void {
-    const date = new Date();
+  /**
+   * Descarga el CSV del pronóstico de la central con la misma fecha que el
+   * gráfico. Se pide con fetch, y no navegando a la URL, para que un 404 (la
+   * fecha no tiene pronóstico) deje un mensaje en el panel en vez de sacar
+   * al usuario de la aplicación.
+   */
+  public async getHydrographCSV(): Promise<void> {
+    this.downloadMessage = "";
+    // La central del momento del clic, antes de esperar la fecha
+    const hydropower = this.selectedHydropower;
+    const dateStr = await this.getForecastDate();
+    const urltemp2 = `${env.urlAPI}/hydropowers/get-forecast-csv` +
+          `?hydropower=${hydropower}` +
+          `&date=${dateStr}`;
+    try {
+      const res = await fetch(urltemp2, {
+        headers: { 'Accept': 'text/csv,application/octet-stream,*/*' }
+      });
+      if (!res.ok) {
+        this.downloadMessage = this.getForecastErrorMessage(res.status);
+        return;
+      }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      // Mismo nombre que da la API (su Content-Disposition no se puede leer
+      // desde otro dominio)
+      a.download = `forecast_${hydropower}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(a.href);
+    } catch (error) {
+      console.error(urltemp2, error);
+      this.downloadMessage = "No se pudieron cargar los datos.";
+    }
+  }
+
+  /**
+   * Fecha (AAAA-MM-DD) del pronóstico que piden el gráfico y el CSV.
+   *
+   * El pronóstico de GEOGLOWS se carga cada día hacia las 06:15 (hora de
+   * Ecuador) y algunos días se publica tarde: con la fecha del navegador,
+   * entre la medianoche y la carga el gráfico fallaba. La última fecha cargada
+   * se pide una sola vez a la API. Si la consulta falla, tarda más de 8 s o no
+   * trae fecha, se usa la fecha del navegador, como antes, sin aviso.
+   *
+   * Misma regla que Hydroviewer: la fecha de las alertas (warnings_ecuador)
+   * y, si no hay, la del pronóstico. Las alertas se calculan solo después de
+   * comprobar que la carga del pronóstico terminó completa; la fecha del
+   * pronóstico puede ser la de hoy aunque la carga haya quedado a medias.
+   */
+  private async getForecastDate(): Promise<string> {
+    if (!this.latestForecastDate) {
+      this.latestForecastDate = this.fetchLatestForecastDate();
+    }
+    const date = (await this.latestForecastDate) ?? new Date();
     const yyyy = date.getFullYear();
     const mm = String(date.getMonth() + 1).padStart(2, '0');
     const dd = String(date.getDate()).padStart(2, '0');
-    const dateStr = `${yyyy}-${mm}-${dd}`
+    return `${yyyy}-${mm}-${dd}`;
+  }
 
-    setTimeout(() => {
-      const urltemp2 = `${env.urlAPI}/hydropowers/get-forecast-csv` +
-            `?hydropower=${this.selectedHydropower}` +
-            `&date=${dateStr}`;
-      window.location.href = urltemp2;
-    }, 300)
+  private async fetchLatestForecastDate(): Promise<Date | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(`${env.urlAPI}/hydroviewer/get-latest-dates`,
+        { signal: controller.signal });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const latest = this.parseApiDate(data?.warnings_ecuador) ??
+                     this.parseApiDate(data?.forecast);
+      if (latest) {
+        // Aviso solo si la fecha usada es anterior a hoy (fecha local)
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        if (latest < today) {
+          this.forecastNotice = `Pronóstico del ${this.formatNoticeDate(latest)}` +
+                                `; el de hoy aún no está disponible.`;
+        }
+      }
+      return latest;
+    } catch (error) {
+      console.warn('get-latest-dates:', error);
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * Convierte "AAAA-MM-DD" en la medianoche local de ese día. Con
+   * new Date("AAAA-MM-DD") sería la medianoche UTC, que en Ecuador cae en el
+   * día anterior. Devuelve null si el valor no es una fecha válida.
+   */
+  private parseApiDate(value: unknown): Date | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    const date = match ? new Date(+match[1], +match[2] - 1, +match[3]) : null;
+    if (!match || !date || date.getDate() !== +match[3] ||
+        date.getMonth() !== +match[2] - 1) {
+      console.warn('get-latest-dates: fecha no válida', value);
+      return null;
+    }
+    return date;
+  }
+
+  /** Fecha del aviso, por ejemplo "8 dic 2026". */
+  private formatNoticeDate(date: Date): string {
+    const months = ["ene", "feb", "mar", "abr", "may", "jun",
+                    "jul", "ago", "sep", "oct", "nov", "dic"];
+    return `${date.getDate()} ${months[date.getMonth()]} ` +
+           `${date.getFullYear()}`;
+  }
+
+  /** La API responde 404 cuando la fecha pedida no tiene pronóstico. */
+  private getForecastErrorMessage(status: number): string {
+    return status === 404
+      ? "No hay pronóstico para esta fecha."
+      : "No se pudieron cargar los datos.";
   }
 
 

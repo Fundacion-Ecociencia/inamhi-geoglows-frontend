@@ -8,6 +8,43 @@
   width: 100%;
 }
 
+/* Aviso de pronóstico atrasado, arriba al centro del mapa (estilo leyenda) */
+.map-wrapper{
+  position: relative;
+}
+.forecast-notice{
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  max-width: calc(100% - 20px);
+  background: rgba(255,255,255,0.9);
+  color: #000;
+  border-left: 4px solid #FCBF10;
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+
+/* Mensajes del modal del río cuando la API no devuelve datos */
+.plot-message{
+  text-align: center;
+  color: #555;
+  font-size: 0.9rem;
+  padding: 30px 0;
+}
+.forecast-notice-modal{
+  color: #555;
+  font-size: 0.8rem;
+  padding-top: 10px;
+}
+.download-message{
+  color: #555;
+  font-size: 0.8rem;
+  margin-left: 8px;
+}
+
 ::ng-deep .inamhi-logo{
   width: 125px !important;
   height: 58px !important;
