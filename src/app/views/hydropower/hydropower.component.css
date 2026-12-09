@@ -87,6 +87,19 @@
   text-align: center;
   color: white;
 }
+
+/* Aviso de pronóstico atrasado y mensaje sin pronóstico, bajo el título */
+.forecast-notice{
+  text-align: center;
+  color: #FCBF10;
+  font-size: 0.8rem;
+}
+.forecast-message{
+  text-align: center;
+  color: white;
+  font-size: 0.9rem;
+  padding-top: 30px;
+}
 .reprod-panel-button{
   width: 300px;
   margin-top: 10px;

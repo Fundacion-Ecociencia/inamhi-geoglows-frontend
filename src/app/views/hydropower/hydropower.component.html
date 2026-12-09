@@ -20,6 +20,9 @@
       <button mat-stroked-button class="dark-mode update-button scaled" (click)="getHydrographCSV()">
         <i class="fa-solid fa-download" style="margin-right: 4px;"></i>Descargar
       </button>
+      @if(downloadMessage){
+        <div style="font-size: 10px; color: white;">{{ downloadMessage }}</div>
+      }
 
     </app-dropdown>
     <app-dropdown iconClass="fa-solid fa-earth-americas" title="Monitoreo GOES">
@@ -152,7 +155,7 @@
     <div class="row row-panel">
       <div class="col dashboard-element" #panelDaily>
         <div class="dashboard-title">Hietograma e hidrograma diario</div>
-        @if(isReadyDataPlot){
+        @if(isReadyDailyPlot){
           <div>
             <plotly-plot id="dailyPlot"
               [data]="dailyAveragePlot.data" [layout]="dailyAveragePlot.layout"
@@ -167,6 +170,11 @@
 
       <div class="col dashboard-element" #panelForecast>
         <div class="dashboard-title">Pronóstico hidrológico - GEOGLOWS</div>
+        @if(forecastNotice){
+          <div class="forecast-notice" role="status">
+            <i class="fa-solid fa-circle-info"></i>&nbsp; {{ forecastNotice }}
+          </div>
+        }
         @if(isReadyDataPlot){
           <div>
             <plotly-plot id="forecastPlot"
@@ -174,6 +182,9 @@
               [useResizeHandler]="true" [style]="{position: 'relative', height: '100px', width:'200px'}">
             </plotly-plot>
           </div>
+        }
+        @else if(forecastMessage){
+          <div class="forecast-message">{{ forecastMessage }}</div>
         }
         @else{
           <app-loading></app-loading>
